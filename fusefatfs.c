@@ -420,8 +420,8 @@ static int fff_statfs(const char *path, struct statvfs *buf) {
   mutex_out_return(fr2errno(fres));
 }
 
-static struct fftab *fff_init(const char *source, int codepage, int flags) {
-	int index = fftab_new(source, flags);
+static struct fftab *fff_init(const char *source, int codepage, int flags, size_t offset) {
+	int index = fftab_new(source, flags, offset);
 	if (index >= 0) {
 		struct fftab *ffentry = fftab_get(index);
 		char sdrv[12];
@@ -491,7 +491,8 @@ static void usage(void)
 			"    -o rw+    enable write support\n"
 			"    -o rw     enable write support only together with -force\n"
 			"    -o force  enable write support only together with -rw\n"
-			"    -o codepage=XXX  set codepage (default 850)\n"
+			"    -o offset=<bytes>  similar to mount -o offset=<bytes>\n"
+			"    -o codepage=<XXX>  set codepage to XXX (default 850)\n"
 			"\n"
 			"    this software is still experimental\n"
 			"\n");
@@ -505,6 +506,7 @@ struct options {
 	int rwplus;
 	int force;
 	int codepage;
+	size_t offset;
 };
 
 #define FFF_OPT(t, p, v) { t, offsetof(struct options, p), v }
@@ -516,6 +518,7 @@ static struct fuse_opt fff_opts[] =
 	FFF_OPT("rw+", rwplus, 1),
 	FFF_OPT("force", force, 1),
 	FFF_OPT("codepage=%u", codepage, 1),
+	FFF_OPT("offset=%zu", offset, 0),
 
 	FUSE_OPT_KEY("-V", 'V'),
 	FUSE_OPT_KEY("--version", 'V'),
@@ -598,7 +601,7 @@ int main(int argc, char *argv[])
 	}
 
 	if (options.ro) flags |= FFFF_RDONLY;
-	if ((ffentry = fff_init(options.source, options.codepage, flags)) == NULL) {
+	if ((ffentry = fff_init(options.source, options.codepage, flags, options.offset)) == NULL) {
 		fprintf(stderr, "Fuse init error\n");
 		goto returnerr;
 	}

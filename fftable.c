@@ -24,7 +24,7 @@
 
 static struct fftab *fftab[FF_VOLUMES];
 
-int fftab_new(const char *path, int flags) {
+int fftab_new(const char *path, int flags, size_t offset) {
 	int index;
 	struct fftab *new;
 	size_t pathlen = strlen(path) + 1;
@@ -40,6 +40,7 @@ int fftab_new(const char *path, int flags) {
 	new->index = index;
 	new->flags = flags;
 	memset(&new->fs, 0, sizeof(new->fs));
+	new->offset = offset;
 	snprintf(new->path, pathlen, "%s", path);
 	fftab[index] = new;
 	return index;

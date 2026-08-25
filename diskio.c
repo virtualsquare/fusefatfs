@@ -74,7 +74,7 @@ DRESULT disk_read (
 	ssize = FF_MIN_SS;
 #endif
 	ssize_t size = count * ssize;
-	if (pread(drv->fd, buff, size, sector * ssize) != size)
+	if (pread(drv->fd, buff, size, (sector * ssize) + drv->offset) != size)
 		return RES_ERROR;
 
 	res = RES_OK;
@@ -107,7 +107,7 @@ DRESULT disk_write (
 	if (drv->flags & FFFF_RDONLY)
 		return RES_WRPRT;
 	ssize_t size = count * ssize;
-	if (pwrite(drv->fd, buff, size, sector * ssize) != size)
+	if (pwrite(drv->fd, buff, size, (sector * ssize) + drv->offset) != size)
 		return RES_ERROR;
 
   res = RES_OK;
