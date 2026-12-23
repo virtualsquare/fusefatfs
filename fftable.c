@@ -39,6 +39,8 @@ int fftab_new(const char *path, int flags, size_t offset) {
 	new->fd = -1;
 	new->index = index;
 	new->flags = flags;
+	new->uid = 0;
+	new->gid = 0;
 	memset(&new->fs, 0, sizeof(new->fs));
 	new->offset = offset;
 	snprintf(new->path, pathlen, "%s", path);

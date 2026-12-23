@@ -32,6 +32,7 @@
 #include <time.h>
 #include <stddef.h>
 #include <pthread.h>
+#include <unistd.h>
 
 #include <ff.h>
 #include <fftable.h>
@@ -142,6 +143,8 @@ static int fff_getattr(const char *path, struct stat *stbuf FUSE3_ONLY(, struct 
 		memset(stbuf, 0, sizeof(struct stat));
 		stbuf->st_mode = 0755 | S_IFDIR;
 		stbuf->st_nlink = 2;
+		stbuf->st_uid = ffentry->uid;
+		stbuf->st_gid = ffentry->gid;
 		stbuf->st_blksize = fff_clustsize(&ffentry->fs);
 		mutex_out_return(0);
 	} else {
@@ -151,6 +154,8 @@ static int fff_getattr(const char *path, struct stat *stbuf FUSE3_ONLY(, struct 
 		//printf("getattr %s %s -> %d\n", path, fffpath, fres);
 		if (fres != FR_OK) goto err;
 		memset(stbuf, 0, sizeof(struct stat));
+		stbuf->st_uid = ffentry->uid;
+		stbuf->st_gid = ffentry->gid;
 		stbuf->st_size = fileinfo.fsize;
 		/* allocation unit: the cluster. st_blocks counts 512-byte units */
 		FSIZE_t clustsize = fff_clustsize(&ffentry->fs);
@@ -478,6 +483,28 @@ static int fff_chmod(const char *path, mode_t mode FUSE3_ONLY(, struct fuse_file
 	mutex_out_return(fr2errno(fres));
 }
 
+/* FAT has no owners: all the files belong to the user who mounted the file
+ * system (as in the Linux vfat file system without uid= and gid= options).
+ * chown succeeds if it does not change the owner, it fails with EPERM
+ * otherwise. */
+static int fff_chown(const char *path, uid_t uid, gid_t gid FUSE3_ONLY(, struct fuse_file_info *fi)) {
+	FUSE3_ONLY((void) fi);
+	mutex_in();
+	struct fuse_context *cntx=fuse_get_context();
+	struct fftab *ffentry = cntx->private_data;
+	const char fffpath(ffentry->index, path);
+	FRESULT fres = FR_OK;
+	if (strcmp(path, "/") != 0) {
+		FILINFO fileinfo;
+		fres = f_stat(fffpath, &fileinfo);
+	}
+	if (fres == FR_OK &&
+			((uid != (uid_t) -1 && uid != ffentry->uid) ||
+			 (gid != (gid_t) -1 && gid != ffentry->gid)))
+		mutex_out_return(-EPERM);
+	mutex_out_return(fr2errno(fres));
+}
+
 static int fff_truncate(const char *path, off_t size FUSE3_ONLY(, struct fuse_file_info *fi)) {
 	FUSE3_ONLY((void) fi);
 	mutex_in();
@@ -572,6 +599,8 @@ static struct fftab *fff_init(const char *source, int codepage, int flags, size_
 	if (index >= 0) {
 		struct fftab *ffentry = fftab_get(index);
 		char sdrv[12];
+		ffentry->uid = getuid();
+		ffentry->gid = getgid();
 		snprintf(sdrv, 12, "%d:", index);
 		FRESULT fres = f_mount(&ffentry->fs, sdrv, 1);
 		if (fres != FR_OK) {
@@ -619,6 +648,7 @@ static const struct fuse_operations fusefat_ops = {
 	.rename         = fff_rename,
 	.truncate       = fff_truncate,
 	.chmod          = fff_chmod,
+	.chown          = fff_chown,
 	.utimens        = fff_utimens,
 	.statfs         = fff_statfs,
 	.access         = fff_access,

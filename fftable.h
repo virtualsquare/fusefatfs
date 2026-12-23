@@ -2,6 +2,7 @@
 #define FFTABLE_H
 #include <ff.h>
 #include <stddef.h>
+#include <sys/types.h>
 
 #define FFFF_RDONLY 1
 
@@ -9,6 +10,8 @@ struct fftab {
 	int fd;
 	int index;
 	int flags;
+	uid_t uid; /* owner of all the files: the user who mounted the file system */
+	gid_t gid;
 	FATFS fs;
 	size_t offset;
 	char path[];
