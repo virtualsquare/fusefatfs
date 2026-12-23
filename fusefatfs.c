@@ -368,8 +368,43 @@ static int fff_rmdir(const char *path) {
 	mutex_out_return(fr2errno(fres));
 }
 
+#ifndef RENAME_NOREPLACE
+#define RENAME_NOREPLACE (1 << 0)
+#endif
+
+/* f_rename fails with FR_EXIST if newpath exists (and it is not the same
+ * object as path: renaming a file changing the case of its name is supported).
+ * rename(2) replaces newpath: fff_rename_unlink_newpath removes it, after the
+ * same type checks of rename(2). It returns 0 or -errno */
+static int fff_rename_unlink_newpath(int index, const char *path, const char *newpath) {
+	FILINFO oldinfo, newinfo;
+	FRESULT fres;
+	{
+		const char fffpath(index, path);
+		fres = f_stat(fffpath, &oldinfo);
+		if (fres != FR_OK)
+			return fr2errno(fres);
+	}
+	const char fffpath(index, newpath);
+	fres = f_stat(fffpath, &newinfo);
+	if (fres != FR_OK)
+		return fr2errno(fres);
+	if (oldinfo.fattrib & AM_DIR) {
+		if (!(newinfo.fattrib & AM_DIR))
+			return -ENOTDIR;
+	} else if (newinfo.fattrib & AM_DIR)
+		return -EISDIR;
+	fres = f_unlink(fffpath);
+	/* f_unlink fails with FR_DENIED if the directory is not empty
+		 (or if it is read-only) */
+	if (fres == FR_DENIED && (newinfo.fattrib & AM_DIR) && !(newinfo.fattrib & AM_RDO))
+		return -ENOTEMPTY;
+	return fr2errno(fres);
+}
+
 static int fff_rename(const char *path, const char *newpath FUSE3_ONLY(, unsigned int flags)) {
-	FUSE3_ONLY(if(flags) return -ENOSYS;)
+	/* RENAME_NOREPLACE is the semantics of f_rename */
+	FUSE3_ONLY(if (flags & ~RENAME_NOREPLACE) return -EINVAL;)
 
 	mutex_in();
 	struct fuse_context *cntx=fuse_get_context();
@@ -378,6 +413,14 @@ static int fff_rename(const char *path, const char *newpath FUSE3_ONLY(, unsigne
 	if (ffentry->flags & FFFF_RDONLY)
 		mutex_out_return(-EROFS);
 	FRESULT fres = f_rename(fffpath, newpath);
+	if (fres == FR_EXIST FUSE3_ONLY(&& !(flags & RENAME_NOREPLACE))) {
+		/* newpath exists: replace it.
+			 (not atomic: if f_rename fails newpath has been already removed) */
+		int err = fff_rename_unlink_newpath(ffentry->index, path, newpath);
+		if (err < 0)
+			mutex_out_return(err);
+		fres = f_rename(fffpath, newpath);
+	}
 	mutex_out_return(fr2errno(fres));
 }
 
