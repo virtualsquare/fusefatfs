@@ -343,6 +343,24 @@ static int fff_mkdir(const char *path, mode_t mode) {
 	mutex_out_return(fr2errno(fres));
 }
 
+/* f_unlink fails with FR_DENIED if the object has the read-only attribute.
+ * In POSIX (and in the Linux vfat file system) removing a file requires the
+ * write permission on its directory only: the read-only attribute is
+ * cleared before f_unlink (and restored if f_unlink fails).
+ * fileinfo: the attributes of the object (f_stat) */
+static FRESULT fff_f_unlink(const char *fffpath, FILINFO *fileinfo) {
+	FRESULT fres;
+	if (fileinfo->fattrib & AM_RDO) {
+		fres = f_chmod(fffpath, 0, AM_RDO);
+		if (fres != FR_OK)
+			return fres;
+	}
+	fres = f_unlink(fffpath);
+	if (fres != FR_OK && (fileinfo->fattrib & AM_RDO))
+		f_chmod(fffpath, AM_RDO, AM_RDO);
+	return fres;
+}
+
 static int fff_unlink(const char *path) {
 	mutex_in();
 	struct fuse_context *cntx=fuse_get_context();
@@ -356,7 +374,7 @@ static int fff_unlink(const char *path) {
 	if (fres == FR_OK && (fileinfo.fattrib & AM_DIR))
 		mutex_out_return(-EISDIR);
 	if (fres == FR_OK)
-		fres = f_unlink(fffpath);
+		fres = fff_f_unlink(fffpath, &fileinfo);
 	mutex_out_return(fr2errno(fres));
 }
 
@@ -373,10 +391,9 @@ static int fff_rmdir(const char *path) {
 	if (fres == FR_OK && !(fileinfo.fattrib & AM_DIR))
 		mutex_out_return(-ENOTDIR);
 	if (fres == FR_OK) {
-		fres = f_unlink(fffpath);
-		/* f_unlink fails with FR_DENIED if the directory is not empty
-			 (or if it is read-only) */
-		if (fres == FR_DENIED && !(fileinfo.fattrib & AM_RDO))
+		fres = fff_f_unlink(fffpath, &fileinfo);
+		/* f_unlink fails with FR_DENIED if the directory is not empty */
+		if (fres == FR_DENIED)
 			mutex_out_return(-ENOTEMPTY);
 	}
 	mutex_out_return(fr2errno(fres));
@@ -408,10 +425,9 @@ static int fff_rename_unlink_newpath(int index, const char *path, const char *ne
 			return -ENOTDIR;
 	} else if (newinfo.fattrib & AM_DIR)
 		return -EISDIR;
-	fres = f_unlink(fffpath);
-	/* f_unlink fails with FR_DENIED if the directory is not empty
-		 (or if it is read-only) */
-	if (fres == FR_DENIED && (newinfo.fattrib & AM_DIR) && !(newinfo.fattrib & AM_RDO))
+	fres = fff_f_unlink(fffpath, &newinfo);
+	/* f_unlink fails with FR_DENIED if the directory is not empty */
+	if (fres == FR_DENIED && (newinfo.fattrib & AM_DIR))
 		return -ENOTEMPTY;
 	return fr2errno(fres);
 }
