@@ -438,6 +438,30 @@ static int fff_rename(const char *path, const char *newpath FUSE3_ONLY(, unsigne
 	mutex_out_return(fr2errno(fres));
 }
 
+/* FAT has no permissions: the read-only attribute is the only permission
+ * information (getattr returns 0755, or 0555 for read-only files).
+ * As in the Linux vfat file system, chmod sets the read-only attribute of a
+ * file if the new mode has no write permission, it clears the attribute
+ * otherwise. The other permission bits are ignored (as vfat with the "quiet"
+ * mount option). The read-only attribute of directories is not changed
+ * (the Linux vfat file system ignores it). */
+static int fff_chmod(const char *path, mode_t mode FUSE3_ONLY(, struct fuse_file_info *fi)) {
+	FUSE3_ONLY((void) fi);
+	mutex_in();
+	struct fuse_context *cntx=fuse_get_context();
+	struct fftab *ffentry = cntx->private_data;
+	const char fffpath(ffentry->index, path);
+	if (ffentry->flags & FFFF_RDONLY)
+		mutex_out_return(-EROFS);
+	if (strcmp(path, "/") == 0)
+		mutex_out_return(0);
+	FILINFO fileinfo;
+	FRESULT fres = f_stat(fffpath, &fileinfo);
+	if (fres == FR_OK && !(fileinfo.fattrib & AM_DIR))
+		fres = f_chmod(fffpath, (mode & 0222) ? 0 : AM_RDO, AM_RDO);
+	mutex_out_return(fr2errno(fres));
+}
+
 static int fff_truncate(const char *path, off_t size FUSE3_ONLY(, struct fuse_file_info *fi)) {
 	FUSE3_ONLY((void) fi);
 	mutex_in();
@@ -578,6 +602,7 @@ static const struct fuse_operations fusefat_ops = {
 	.rmdir          = fff_rmdir,
 	.rename         = fff_rename,
 	.truncate       = fff_truncate,
+	.chmod          = fff_chmod,
 	.utimens        = fff_utimens,
 	.statfs         = fff_statfs,
 	.access         = fff_access,
