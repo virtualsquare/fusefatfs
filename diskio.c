@@ -148,7 +148,8 @@ DWORD get_fattime(void)
 { 
 	struct tm tm;
 	time_t now = time(NULL);
-	if (localtime_r(&now, &tm) != NULL) {
+	/* FAT times are stored as UTC */
+	if (gmtime_r(&now, &tm) != NULL) {
 		DWORD fattime =
 			/* bit31:25: Year origin from the 1980 (0..127, e.g. 37 for 2017) */
 			(((tm.tm_year - 80) & 0x7f) << 25) |

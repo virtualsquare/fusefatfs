@@ -118,7 +118,8 @@ static time_t fftime2time(WORD fdate, WORD ftime) {
 		tm.tm_min = (ftime >> 5) & 0x3f;
 		tm.tm_sec = (ftime & 0x1f) * 2;
 
-		return mktime(&tm);
+		/* FAT times are stored as UTC */
+		return timegm(&tm);
 	}
 }
 
@@ -747,7 +748,6 @@ int main(int argc, char *argv[])
 	struct fftab *ffentry;
 	int flags = 0;
 	struct stat sbuf;
-	putenv("TZ=UTC0");
 	if (fuse_opt_parse(&args, &options, fff_opts, fff_opt_proc) == -1) {
 		fuse_opt_free_args(&args);
 		return -1;
