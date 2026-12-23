@@ -297,9 +297,8 @@ static int fff_mkdir(const char *path, mode_t mode) {
 	if (ffentry->flags & FFFF_RDONLY)
 		mutex_out_return(-EROFS);
 	FRESULT fres = f_mkdir(fffpath);
-	if (fres != FR_OK) return fr2errno(fres);
 	// XXX mode?
-	mutex_out_return(0);
+	mutex_out_return(fr2errno(fres));
 }
 
 static int fff_unlink(const char *path) {
