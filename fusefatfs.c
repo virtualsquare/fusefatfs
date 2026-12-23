@@ -308,8 +308,13 @@ static int fff_unlink(const char *path) {
 	const char fffpath(ffentry->index, path);
 	if (ffentry->flags & FFFF_RDONLY)
 		mutex_out_return(-EROFS);
-	// XXX ck is it reg file ?
-	FRESULT fres = f_unlink(fffpath);
+	/* f_unlink removes directories, too */
+	FILINFO fileinfo;
+	FRESULT fres = f_stat(fffpath, &fileinfo);
+	if (fres == FR_OK && (fileinfo.fattrib & AM_DIR))
+		mutex_out_return(-EISDIR);
+	if (fres == FR_OK)
+		fres = f_unlink(fffpath);
 	mutex_out_return(fr2errno(fres));
 }
 
@@ -320,8 +325,18 @@ static int fff_rmdir(const char *path) {
 	const char fffpath(ffentry->index, path);
 	if (ffentry->flags & FFFF_RDONLY)
 		mutex_out_return(-EROFS);
-	// XXX ck is it a dir ?
-	FRESULT fres = f_unlink(fffpath);
+	/* f_unlink removes files, too */
+	FILINFO fileinfo;
+	FRESULT fres = f_stat(fffpath, &fileinfo);
+	if (fres == FR_OK && !(fileinfo.fattrib & AM_DIR))
+		mutex_out_return(-ENOTDIR);
+	if (fres == FR_OK) {
+		fres = f_unlink(fffpath);
+		/* f_unlink fails with FR_DENIED if the directory is not empty
+			 (or if it is read-only) */
+		if (fres == FR_DENIED && !(fileinfo.fattrib & AM_RDO))
+			mutex_out_return(-ENOTEMPTY);
+	}
 	mutex_out_return(fr2errno(fres));
 }
 
