@@ -121,6 +121,15 @@ static time_t fftime2time(WORD fdate, WORD ftime) {
 	}
 }
 
+/* size of a cluster in bytes */
+static inline FSIZE_t fff_clustsize(FATFS *fs) {
+#if FF_MAX_SS != FF_MIN_SS
+	return (FSIZE_t) fs->csize * fs->ssize;
+#else
+	return (FSIZE_t) fs->csize * FF_MAX_SS;
+#endif
+}
+
 static int fff_getattr(const char *path, struct stat *stbuf FUSE3_ONLY(, struct fuse_file_info *fi))
 {
 	FUSE3_ONLY((void) fi);
@@ -133,6 +142,7 @@ static int fff_getattr(const char *path, struct stat *stbuf FUSE3_ONLY(, struct 
 		memset(stbuf, 0, sizeof(struct stat));
 		stbuf->st_mode = 0755 | S_IFDIR;
 		stbuf->st_nlink = 2;
+		stbuf->st_blksize = fff_clustsize(&ffentry->fs);
 		mutex_out_return(0);
 	} else {
 		const char fffpath(ffentry->index, path);
@@ -142,6 +152,10 @@ static int fff_getattr(const char *path, struct stat *stbuf FUSE3_ONLY(, struct 
 		if (fres != FR_OK) goto err;
 		memset(stbuf, 0, sizeof(struct stat));
 		stbuf->st_size = fileinfo.fsize;
+		/* allocation unit: the cluster. st_blocks counts 512-byte units */
+		FSIZE_t clustsize = fff_clustsize(&ffentry->fs);
+		stbuf->st_blksize = clustsize;
+		stbuf->st_blocks = ((fileinfo.fsize + clustsize - 1) / clustsize) * (clustsize / 512);
 		stbuf->st_ctime = stbuf->st_mtime =
 			fftime2time(fileinfo.fdate, fileinfo.ftime);
 		if (fileinfo.fattrib & AM_DIR) {
