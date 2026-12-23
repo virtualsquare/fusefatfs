@@ -217,6 +217,27 @@ earlyerr:
 	mutex_out_return(fr2errno(fres));
 }
 
+/* When f_lseek moves the file pointer beyond the end of a file open in write
+ * mode, FatFs expands the file but the contents of the expanded part are
+ * undefined (clusters are allocated, not cleared): the previous contents of
+ * the disk become part of the file. POSIX requires zeros.
+ * fff_zerofill extends the file up to newsize by writing zeros.
+ * As in FatFs (e.g. f_mkdir), FR_DENIED means that the disk is full */
+static FRESULT fff_zerofill(FIL *fp, FSIZE_t newsize) {
+	static const char zeros[4096];
+	FSIZE_t size = f_size(fp);
+	FRESULT fres = f_lseek(fp, size);
+	while (fres == FR_OK && size < newsize) {
+		UINT len = (newsize - size > sizeof(zeros)) ? sizeof(zeros) : newsize - size;
+		UINT bw;
+		fres = f_write(fp, zeros, len, &bw);
+		if (fres == FR_OK && bw < len)
+			fres = FR_DENIED; /* f_write returns FR_OK when the disk is full */
+		size += bw;
+	}
+	return fres;
+}
+
 static int fff_write(const char *path, const char *buf, size_t size, off_t offset, struct fuse_file_info *fi){
 	mutex_in();
 	struct fuse_context *cntx=fuse_get_context();
@@ -226,9 +247,16 @@ static int fff_write(const char *path, const char *buf, size_t size, off_t offse
 	UINT bw;
 	if (ffentry->flags & FFFF_RDONLY)
 		mutex_out_return(-EROFS);
+	if (offset < 0)
+		mutex_out_return(-EINVAL);
 	FRESULT fres = f_open(&fp, fffpath, flags2ffmode(fi->flags));
 	if (fres != FR_OK)
 		goto earlyerr;
+	if ((FSIZE_t) offset > f_size(&fp)) {
+		/* the hole between the end of file and offset must be filled with zeros */
+		fres = fff_zerofill(&fp, offset);
+		if (fres != FR_OK) goto err;
+	}
 	fres = f_lseek(&fp, offset);
 	if (fres != FR_OK) goto err;
 	fres = f_write(&fp, buf, size, &bw);
@@ -361,14 +389,22 @@ static int fff_truncate(const char *path, off_t size FUSE3_ONLY(, struct fuse_fi
 	const char fffpath(ffentry->index, path);
 	if (ffentry->flags & FFFF_RDONLY)
 		mutex_out_return(-EROFS);
+	if (size < 0)
+		mutex_out_return(-EINVAL);
 	FIL fp;
 	memset(&fp, 0, sizeof(fp));
 	FRESULT fres = f_open(&fp, fffpath, FA_WRITE);
 	if (fres != FR_OK) goto openerr;
-	fres = f_lseek(&fp, size);
-	if (fres != FR_OK) goto err;
-	fres = f_truncate(&fp);
-	if (fres != FR_OK) goto err;
+	if ((FSIZE_t) size > f_size(&fp)) {
+		/* the file is extended: the new part must be filled with zeros */
+		fres = fff_zerofill(&fp, size);
+		if (fres != FR_OK) goto err;
+	} else {
+		fres = f_lseek(&fp, size);
+		if (fres != FR_OK) goto err;
+		fres = f_truncate(&fp);
+		if (fres != FR_OK) goto err;
+	}
 	fres = f_close(&fp);
 openerr:
 	mutex_out_return(fr2errno(fres));
